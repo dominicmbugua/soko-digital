@@ -39,7 +39,7 @@
         <h2 class="h5 mb-3">Your order</h2>
         {% for o in orders %}
         <div class="sum-line">
-          <span class="ci-art" data-p="{{ o.listing.produce.slug }}">{% produce_art o.listing.produce.slug "md" %}</span>
+          <span class="ci-art" data-p="{{ o.listing.produce.slug }}">{% listing_art o.listing "md" %}</span>
           <div><strong>{{ o.listing.produce.name }}</strong><small>{{ o.qty_kg }} kg · {{ o.listing.farmer_name }}, {{ o.listing.location }} · <span class="st st-{{ o.status }}">{{ o.get_status_display }}</span></small></div>
           <b>KES {{ o.produce_value|intcomma }}</b>
         </div>

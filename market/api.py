@@ -9,10 +9,13 @@ import json
 from django.conf import settings
 from django.db import transaction
 from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
 from . import payments, services
 from .models import Listing, Order, Produce
+from .services import ServiceError, add_photo, find_duplicate_listing, find_or_create_produce, match_custom_produce
 from .utils import fee_for, normalise_phone, role_of
 
 
@@ -69,7 +72,12 @@ def listing_json(l):
     return {
         "id": l.id, "farmer": l.farmer_name, "location": l.location,
         "produce": l.produce.slug, "price": l.price_per_kg, "qty": l.qty_kg, "grade": l.grade,
+        "photos": [photo_json(p) for p in l.photos.all()],
     }
+
+
+def photo_json(p):
+    return {"id": p.id, "url": p.image.url, "thumb": p.thumb.url}
 
 
 def order_json(o):
@@ -87,18 +95,24 @@ def order_json(o):
 def listings(request):
     if request.method == "GET":
         services.expire_unpaid_soon()
-        qs = Listing.objects.filter(is_active=True).select_related("produce", "farmer")[:200]
+        qs = Listing.objects.filter(is_active=True).select_related("produce", "farmer").prefetch_related("photos")[:200]
         return JsonResponse([listing_json(l) for l in qs], safe=False)
 
     need_role(request, "farmer")
     data = json_body(request)
-    produce = Produce.objects.filter(slug=str(data.get("produce", ""))).first()
+    custom_name = str(data.get("customProduce", "")).strip()     # "Other": a product that is not in the dropdown
+    produce = None if custom_name else Produce.objects.filter(slug=str(data.get("produce", ""))).first()
     location = str(data.get("location", "")).strip()
     grade = str(data.get("grade", ""))
     qty, price = as_int(data.get("qty")), as_int(data.get("price"))
 
-    if not produce:
-        raise ApiError("Choose a produce type.")
+    if custom_name:
+        try:
+            _, _, produce = match_custom_produce(custom_name)      # checks the name; an existing match is reused
+        except ServiceError as e:
+            raise ApiError(str(e))
+    elif not produce:
+        raise ApiError("Choose a produce type, or pick Other and type the name of your product.")
     if not location or len(location) > 80:
         raise ApiError("Enter where the produce is (up to 80 characters).")
     if grade not in ("A", "B", "C"):
@@ -108,11 +122,50 @@ def listings(request):
     if price is None or not (1 <= price <= 100000):
         raise ApiError("Enter a price per kg between 1 and 100,000.")
 
-    listing = Listing.objects.create(
-        farmer=request.user, produce=produce, location=location,
-        grade=grade, qty_kg=qty, price_per_kg=price,
-    )
-    return JsonResponse(listing_json(listing), status=201)
+    # Soft nudge: the same product, grade and place is usually a top-up, which Edit does. The farmer can still insist.
+    if produce and data.get("allowDuplicate") is not True:
+        dup = find_duplicate_listing(request.user, produce, grade, location)
+        if dup:
+            return JsonResponse({
+                "error": "You already have this listing.",
+                "duplicate": {
+                    "id": dup.id, "produce": dup.produce.name, "grade": dup.grade, "location": dup.location,
+                    "qty": dup.qty_kg, "price": dup.price_per_kg, "samePrice": dup.price_per_kg == price,
+                    "editUrl": reverse("listing_edit", args=[dup.id]),
+                },
+            }, status=409)
+
+    created_produce = False
+    with transaction.atomic():          # a new product is only saved together with its first listing
+        if custom_name:
+            try:
+                produce, created_produce = find_or_create_produce(request.user, custom_name)
+            except ServiceError as e:
+                raise ApiError(str(e))
+        listing = Listing.objects.create(
+            farmer=request.user, produce=produce, location=location,
+            grade=grade, qty_kg=qty, price_per_kg=price,
+        )
+    out = listing_json(listing)
+    out["produceName"], out["newProduce"] = produce.name, created_produce
+    out["editUrl"] = reverse("listing_edit", args=[listing.id])
+    return JsonResponse(out, status=201)
+
+
+@api_endpoint
+@require_POST
+def listing_photos(request, listing_id):
+    """Attach one photo (multipart field "photo") to the farmer's own listing."""
+    need_role(request, "farmer")
+    listing = get_object_or_404(Listing, pk=listing_id, farmer=request.user)
+    upload = request.FILES.get("photo")
+    if not upload:
+        raise ApiError("Choose a photo to upload.")
+    try:
+        photo = add_photo(listing, upload)
+    except ServiceError as e:
+        raise ApiError(str(e))
+    return JsonResponse({**photo_json(photo), "count": listing.photos.count()}, status=201)
 
 
 # ---------- orders ----------

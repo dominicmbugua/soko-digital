@@ -12,4 +12,47 @@
     <a class="btn btn-outline-dark ms-2" href="{% url 'farmer_dashboard' %}">Cancel</a>
   </form>
 </section>
+
+<section class="panel photo-manager" style="max-width:560px">
+  <h2 class="h5 mb-1">Photos</h2>
+  <p class="sub">Show buyers exactly what they are getting. The first photo is the cover on the marketplace.</p>
+  {% if photos %}
+  <ul class="pm-grid">
+    {% for p in photos %}
+    <li class="pm-item">
+      <img src="{{ p.thumb.url }}" alt="Photo {{ forloop.counter }} of {{ listing.produce.name }}">
+      {% if forloop.first %}<span class="pm-cover">Cover</span>{% endif %}
+      <div class="pm-actions">
+        {% if not forloop.first %}
+        <form method="post" action="{% url 'listing_photo_cover' p.id %}">{% csrf_token %}<button class="btn btn-sm btn-light" type="submit">Make cover</button></form>
+        {% endif %}
+        <form method="post" action="{% url 'listing_photo_delete' p.id %}" onsubmit="return confirm('Remove this photo?')">{% csrf_token %}<button class="btn btn-sm btn-light" type="submit">Remove</button></form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="text-muted">No photos yet. Listings with photos are easier for buyers to trust.</p>
+  {% endif %}
+  {% if photo_room %}
+  <form method="post" action="{% url 'listing_photo_add' listing.id %}" enctype="multipart/form-data" id="photo-add-form">{% csrf_token %}
+    <label for="photos" class="form-label">Add photos (up to {{ photo_room }} more)</label>
+    <input id="photos" name="photos" type="file" class="form-control mb-2" accept="image/jpeg,image/png,image/webp" multiple required>
+    <button class="btn btn-primary" type="submit"><span class="btn-spin" aria-hidden="true"></span><span class="btn-label">Upload photos</span></button>
+  </form>
+  <script>
+    (function () {
+      var f = document.getElementById("photo-add-form"), room = {{ photo_room }};
+      f.addEventListener("submit", function (e) {
+        var n = f.photos.files.length;
+        if (n > room) { e.preventDefault(); alert("You can add " + room + " more photo" + (room === 1 ? "" : "s") + ". Please choose fewer."); return; }
+        var b = f.querySelector("button"); b.classList.add("is-loading"); b.querySelector(".btn-label").textContent = "Uploading…";
+        setTimeout(function () { b.disabled = true; }, 0);        // stops a second click, but lets this one send
+      });
+    })();
+  </script>
+  {% else %}
+  <p class="text-muted mb-0">This listing has the maximum of {{ photo_max }} photos. Remove one to add another.</p>
+  {% endif %}
+</section>
 {% endblock %}

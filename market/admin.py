@@ -1,6 +1,6 @@
 from django.contrib import admin, messages
 
-from .models import Checkout, ContactMessage, Listing, Order, Payment, Produce, Profile
+from .models import Checkout, ContactMessage, Listing, ListingPhoto, Order, Payment, Produce, Profile
 
 
 @admin.register(Profile)
@@ -12,12 +12,28 @@ class ProfileAdmin(admin.ModelAdmin):
 
 @admin.register(Produce)
 class ProduceAdmin(admin.ModelAdmin):
-    list_display = ("name", "ref_min", "ref_max")
+    list_display = ("name", "ref_min", "ref_max", "is_custom", "created_by")
+    list_filter = ("is_custom",)
+    search_fields = ("name", "created_by__username")
     prepopulated_fields = {"slug": ("name",)}
+
+
+class ListingPhotoInline(admin.TabularInline):
+    """Lets ops see and delete a farmer's photos (for example one that should not be on the site)."""
+    model = ListingPhoto
+    extra = 0
+    fields = ("preview", "position", "image")
+    readonly_fields = ("preview",)
+
+    @admin.display(description="Photo")
+    def preview(self, obj):
+        from django.utils.html import format_html
+        return format_html('<img src="{}" style="height:70px;border-radius:6px">', obj.thumb.url) if obj.pk else "-"
 
 
 @admin.register(Listing)
 class ListingAdmin(admin.ModelAdmin):
+    inlines = [ListingPhotoInline]
     list_display = ("id", "produce", "farmer", "location", "grade", "qty_kg", "price_per_kg", "is_active", "created")
     list_filter = ("produce", "grade", "is_active")
     search_fields = ("farmer__username", "location")

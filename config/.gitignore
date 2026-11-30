@@ -1,0 +1,9 @@
+db.sqlite3
+.env
+mpesa-keys.ps1
+start-mpesa.ps1
+Create mpesa-keys.ps1
+staticfiles/
+__pycache__/
+*.pyc
+venv/

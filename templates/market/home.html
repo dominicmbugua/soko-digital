@@ -31,7 +31,7 @@
               <a class="stall-tile wow fadeInUp" data-p="{{ p.slug }}" href="{% url 'market' %}?produce={{ p.slug }}" style="--i:{{ forloop.counter0 }}">
                 {% produce_art p.slug %}
                 <span class="nm">{{ p.name }}</span>
-                <span class="pr">{{ p.ref_min }}–{{ p.ref_max }}</span>
+                {% if p.ref %}<span class="pr">{{ p.ref_min }}–{{ p.ref_max }}</span>{% endif %}
               </a>
               {% endfor %}
             </div>

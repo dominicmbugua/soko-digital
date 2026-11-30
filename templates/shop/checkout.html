@@ -37,7 +37,7 @@
         </div>
         {% for i in cart.items %}
         <div class="sum-line">
-          <span class="ci-art" data-p="{{ i.produce }}">{% produce_art i.produce "md" %}</span>
+          <span class="ci-art" data-p="{{ i.produce }}">{% if i.photo %}<img class="pa photo md" src="{{ i.photo }}" alt="">{% else %}{% produce_art i.produce "md" %}{% endif %}</span>
           <div><strong>{{ i.name }}</strong><small>{{ i.qty }} kg × KES {{ i.price }} · {{ i.farmer }}, {{ i.location }}</small></div>
           <b>KES {{ i.line|intcomma }}</b>
         </div>

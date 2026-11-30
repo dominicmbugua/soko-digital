@@ -1,8 +1,12 @@
 import json
+import shutil
+import tempfile
 from datetime import timedelta
+from io import BytesIO
 from unittest import mock
 
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -10,7 +14,7 @@ from django.utils import timezone
 from django.conf import settings
 
 from . import payments, services
-from .models import Checkout, ContactMessage, Listing, Order, Payment, Produce, Profile
+from .models import Checkout, ContactMessage, Listing, ListingPhoto, Order, Payment, Produce, Profile
 
 
 def make_user(username, role, first="Test"):
@@ -88,6 +92,258 @@ class ListingApiTests(Base):
                {"produce": "maize", "location": "x", "grade": "B", "qty": 50, "price": -3}]
         for body in bad:
             self.assertEqual(self.post("/api/listings/", body).status_code, 400, body)
+
+
+class CustomProduceTests(Base):
+    """Farmers can list produce that is not in the dropdown."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.login(username="farmer1", password="pass12345")
+
+    def body(self, name, **kw):
+        d = {"customProduce": name, "location": "Njoro", "grade": "B", "qty": 50, "price": 70, "allowDuplicate": True}
+        d.update(kw)
+        return d
+
+    def test_new_product_is_created_with_its_listing(self):
+        r = self.post("/api/listings/", self.body("  carrots "))
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual((r.json()["produce"], r.json()["produceName"], r.json()["newProduce"]), ("carrots", "Carrots", True))
+        p = Produce.objects.get(slug="carrots")
+        self.assertTrue(p.is_custom)
+        self.assertEqual(p.created_by, self.farmer)
+        self.assertIsNone(p.ref)
+        self.assertEqual(Listing.objects.get(pk=r.json()["id"]).produce, p)
+
+    def test_existing_product_is_reused_not_duplicated(self):
+        before = Produce.objects.count()
+        for name in ("MAIZE", "potato", "Tomatoes"):
+            r = self.post("/api/listings/", self.body(name))
+            self.assertEqual(r.status_code, 201, name)
+            self.assertFalse(r.json()["newProduce"])
+        self.assertEqual(Produce.objects.count(), before)
+        self.post("/api/listings/", self.body("Spinach"))
+        r = self.post("/api/listings/", self.body("spinach"))
+        self.assertFalse(r.json()["newProduce"])
+        self.assertEqual(Produce.objects.filter(slug="spinach").count(), 1)
+
+    def test_bad_names_rejected_and_nothing_saved(self):
+        before = Produce.objects.count()
+        for name in ("a", "123", "<script>x</script>", "x" * 61, "!!!"):
+            self.assertEqual(self.post("/api/listings/", self.body(name)).status_code, 400, name)
+        self.assertEqual(Produce.objects.count(), before)
+
+    def test_invalid_listing_does_not_leave_an_orphan_product(self):
+        r = self.post("/api/listings/", self.body("Pumpkins", qty=2))
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(Produce.objects.filter(slug="pumpkins").exists())
+
+    def test_limit_per_farmer(self):
+        for i in range(10):
+            self.assertEqual(self.post("/api/listings/", self.body(f"Crop {chr(97 + i)}")).status_code, 201)
+        self.assertEqual(self.post("/api/listings/", self.body("One more")).status_code, 400)
+        self.assertEqual(self.post("/api/listings/", self.body("crop a")).status_code, 201)    # reuse still fine
+
+    def test_buyer_cannot_create_products(self):
+        self.client.logout()
+        self.client.login(username="buyer1", password="pass12345")
+        self.assertEqual(self.post("/api/listings/", self.body("Carrots")).status_code, 403)
+
+    def test_pages_show_custom_produce_only_while_it_is_on_sale(self):
+        r = self.post("/api/listings/", self.body("Carrots"))
+        self.assertIn("carrots", [p["id"] for p in self.client.get("/market/").context["boot"]["produce"]])
+        self.assertNotIn("carrots", [p.slug for p in self.client.get("/").context["produce"]])       # home tiles stay curated
+        self.assertNotIn("carrots", [p.slug for p in self.client.get("/sell/").context["produce"]])
+        Listing.objects.filter(pk=r.json()["id"]).update(is_active=False)
+        self.assertNotIn("carrots", [p["id"] for p in self.client.get("/market/").context["boot"]["produce"]])
+
+    def test_sell_page_links_to_my_listings_and_has_stay_option(self):
+        r = self.client.get("/sell/")
+        self.assertEqual(r.context["boot"]["urls"]["myListings"], "/dashboard/farmer/#listings")
+        self.assertContains(r, 'id="s-another"')
+        self.assertContains(r, 'id="sell-btn"')
+
+    def test_custom_listing_can_be_bought(self):
+        r = self.post("/api/listings/", self.body("Carrots"))
+        self.client.logout()
+        self.client.login(username="buyer1", password="pass12345")
+        self.assertEqual(self.post("/api/cart/add/", {"listingId": r.json()["id"], "qty": 5}).status_code, 200)
+        self.assertEqual(self.client.get("/api/cart/").json()["items"][0]["art"], False)
+
+
+def image_bytes(fmt="JPEG", size=(300, 200), mode="RGB", exif_orientation=None, color=(200, 80, 40)):
+    from PIL import Image
+    img = Image.new(mode, size, color if mode == "RGB" else (200, 80, 40, 128))
+    out = BytesIO()
+    kwargs = {}
+    if exif_orientation:
+        ex = img.getexif()
+        ex[0x0112] = exif_orientation
+        ex[0x010F] = "PhoneMaker"
+        kwargs["exif"] = ex
+    img.save(out, fmt, **kwargs)
+    return out.getvalue()
+
+
+def upload(name="a.jpg", data=None, ctype="image/jpeg"):
+    return SimpleUploadedFile(name, data if data is not None else image_bytes(), content_type=ctype)
+
+
+class DuplicateNudgeTests(Base):
+    """Same product, grade and place as a live listing -> a nudge towards Edit, which the farmer can override."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.login(username="farmer1", password="pass12345")
+
+    def body(self, **kw):
+        d = {"produce": "potatoes", "location": "molo", "grade": "A", "qty": 50, "price": 50}
+        d.update(kw)
+        return d
+
+    def test_same_listing_gets_a_409_with_details_and_saves_nothing(self):
+        r = self.post("/api/listings/", self.body())
+        self.assertEqual(r.status_code, 409)
+        d = r.json()["duplicate"]
+        self.assertEqual((d["id"], d["qty"], d["price"], d["samePrice"]), (self.listing.id, 100, 50, True))
+        self.assertEqual(d["editUrl"], reverse("listing_edit", args=[self.listing.id]))
+        self.assertEqual(Listing.objects.count(), 1)
+
+    def test_different_price_is_flagged_but_not_same_price(self):
+        self.assertFalse(self.post("/api/listings/", self.body(price=60)).json()["duplicate"]["samePrice"])
+
+    def test_farmer_can_insist(self):
+        r = self.post("/api/listings/", self.body(price=60, allowDuplicate=True))
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(Listing.objects.count(), 2)
+
+    def test_no_nudge_for_other_grade_place_paused_or_other_farmer(self):
+        self.assertEqual(self.post("/api/listings/", self.body(grade="B")).status_code, 201)
+        self.assertEqual(self.post("/api/listings/", self.body(location="Njoro")).status_code, 201)
+        Listing.objects.filter(pk=self.listing.pk).update(is_active=False)
+        self.assertEqual(self.post("/api/listings/", self.body()).status_code, 201)
+        other = make_user("farmer2", "farmer")
+        Listing.objects.create(farmer=other, produce=self.potatoes, location="Nakuru", grade="C", qty_kg=20, price_per_kg=40)
+        self.assertEqual(self.post("/api/listings/", self.body(location="Nakuru", grade="C")).status_code, 201)
+
+    def test_custom_name_matching_an_existing_listing_is_also_caught(self):
+        r = self.post("/api/listings/", {"customProduce": "Potatoes", "location": "Molo", "grade": "A", "qty": 50, "price": 50})
+        self.assertEqual(r.status_code, 409)
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix="soko-test-media-"))
+class PhotoTests(Base):
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(settings.MEDIA_ROOT, ignore_errors=True)
+        super().tearDownClass()
+
+    def setUp(self):
+        super().setUp()
+        self.client.login(username="farmer1", password="pass12345")
+        self.url = f"/api/listings/{self.listing.id}/photos/"
+
+    def test_upload_resizes_and_creates_thumb(self):
+        from PIL import Image
+        r = self.client.post(self.url, {"photo": upload(data=image_bytes(size=(3000, 2000)))})
+        self.assertEqual(r.status_code, 201)
+        p = ListingPhoto.objects.get()
+        full, thumb = Image.open(p.image.path), Image.open(p.thumb.path)
+        self.assertEqual(max(full.size), 1600)
+        self.assertEqual(max(thumb.size), 640)
+        self.assertEqual(full.format, "JPEG")
+
+    def test_exif_is_stripped_and_rotation_applied(self):
+        from PIL import Image
+        self.client.post(self.url, {"photo": upload(data=image_bytes(size=(200, 100), exif_orientation=6))})
+        full = Image.open(ListingPhoto.objects.get().image.path)
+        self.assertEqual(full.size, (100, 200))                 # rotated upright
+        self.assertEqual(len(full.getexif()), 0)               # phone/GPS metadata is gone
+
+    def test_png_with_transparency_is_accepted(self):
+        r = self.client.post(self.url, {"photo": upload("a.png", image_bytes("PNG", mode="RGBA"), "image/png")})
+        self.assertEqual(r.status_code, 201)
+
+    def test_non_images_are_rejected_even_if_named_jpg(self):
+        r = self.client.post(self.url, {"photo": upload("evil.jpg", b"<?php echo 1; ?>")})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post(self.url, {"photo": upload("x.jpg", image_bytes("GIF"), "image/jpeg")})
+        self.assertEqual(r.status_code, 400)                   # a real image, but not an allowed format
+        self.assertEqual(ListingPhoto.objects.count(), 0)
+
+    def test_too_big_file_rejected(self):
+        r = self.client.post(self.url, {"photo": upload(data=b"\0" * (8 * 1024 * 1024 + 1))})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("8 MB", r.json()["error"])
+
+    def test_limit_of_five(self):
+        for _ in range(5):
+            self.assertEqual(self.client.post(self.url, {"photo": upload()}).status_code, 201)
+        r = self.client.post(self.url, {"photo": upload()})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(sorted(ListingPhoto.objects.values_list("position", flat=True)), [0, 1, 2, 3, 4])
+
+    def test_only_the_owner_farmer_can_upload(self):
+        other = make_user("farmer2", "farmer")
+        self.client.logout(); self.client.login(username="farmer2", password="pass12345")
+        self.assertEqual(self.client.post(self.url, {"photo": upload()}).status_code, 404)
+        self.client.logout(); self.client.login(username="buyer1", password="pass12345")
+        self.assertEqual(self.client.post(self.url, {"photo": upload()}).status_code, 403)
+        self.client.logout()
+        self.assertEqual(self.client.post(self.url, {"photo": upload()}).status_code, 401)
+
+    def test_listings_api_includes_photos_in_order(self):
+        for _ in range(2):
+            self.client.post(self.url, {"photo": upload()})
+        data = self.client.get("/api/listings/").json()
+        photos = next(l for l in data if l["id"] == self.listing.id)["photos"]
+        self.assertEqual(len(photos), 2)
+        self.assertTrue(photos[0]["url"].startswith("/media/listings/") and photos[0]["thumb"].endswith(".jpg"))
+
+    def test_cover_and_delete_from_edit_page(self):
+        for _ in range(3):
+            self.client.post(self.url, {"photo": upload()})
+        a, b, c = list(self.listing.photos.all())
+        self.assertEqual(self.client.post(reverse("listing_photo_cover", args=[c.id])).status_code, 302)
+        self.assertEqual([p.id for p in self.listing.photos.all()], [c.id, a.id, b.id])
+        path = a.image.path
+        self.client.post(reverse("listing_photo_delete", args=[a.id]))
+        self.assertEqual([p.id for p in self.listing.photos.all()], [c.id, b.id])
+        import os
+        self.assertFalse(os.path.exists(path))                 # file removed from disk too
+
+    def test_other_farmers_cannot_touch_my_photos(self):
+        self.client.post(self.url, {"photo": upload()})
+        p = ListingPhoto.objects.get()
+        make_user("farmer2", "farmer")
+        self.client.logout(); self.client.login(username="farmer2", password="pass12345")
+        self.assertEqual(self.client.post(reverse("listing_photo_delete", args=[p.id])).status_code, 404)
+        self.assertEqual(self.client.post(reverse("listing_photo_cover", args=[p.id])).status_code, 404)
+        self.assertEqual(ListingPhoto.objects.count(), 1)
+
+    def test_edit_page_upload_multiple_and_page_renders(self):
+        r = self.client.post(reverse("listing_photo_add", args=[self.listing.id]),
+                             {"photos": [upload("1.jpg"), upload("2.jpg"), upload("bad.jpg", b"nope")]})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.listing.photos.count(), 2)
+        page = self.client.get(reverse("listing_edit", args=[self.listing.id]))
+        self.assertContains(page, "Make cover")
+
+    def test_deleting_listing_removes_photo_files(self):
+        import os
+        self.client.post(self.url, {"photo": upload()})
+        path = ListingPhoto.objects.get().image.path
+        self.listing.delete()
+        self.assertFalse(os.path.exists(path))
+
+    def test_cart_line_and_dashboard_use_cover_photo(self):
+        self.client.post(self.url, {"photo": upload()})
+        thumb = ListingPhoto.objects.get().thumb.url
+        self.client.logout(); self.client.login(username="buyer1", password="pass12345")
+        self.post("/api/cart/add/", {"listingId": self.listing.id, "qty": 10})
+        self.assertEqual(self.client.get("/api/cart/").json()["items"][0]["photo"], thumb)
+        self.assertContains(self.client.get("/checkout/"), thumb)
 
 
 class OrderFlowTests(Base):

@@ -29,3 +29,12 @@ def produce_art(slug, size=""):
 def icon(name, size=""):
     """Line icon from the sprite (Lucide). Example: {% icon "truck" %}"""
     return format_html('<svg class="i {}" aria-hidden="true" focusable="false"><use href="#i-{}"/></svg>', size, name)
+
+
+@register.simple_tag
+def listing_art(listing, size=""):
+    """The farmer's cover photo of this listing if there is one, else the produce picture or illustration."""
+    cover = listing.cover
+    if cover:
+        return format_html('<img class="pa photo {}" src="{}" alt="" loading="lazy" decoding="async">', size, cover.thumb.url)
+    return produce_art(listing.produce.slug, size)

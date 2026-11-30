@@ -2,6 +2,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.urls import reverse
@@ -9,6 +10,7 @@ from django.urls import reverse
 from .forms import ContactForm, RegisterForm
 from .cart import Cart
 from .models import Checkout, Payment, Produce
+from .templatetags.market_extras import KNOWN_ART
 from .utils import emoji_for, fee_for, photo_url, role_of
 
 
@@ -16,30 +18,42 @@ def _boot(request, produce):
     """Handed to static/js/main.js through {{ boot|json_script }}."""
     role = role_of(request.user)
     return {
-        "produce": [{"id": p.slug, "name": p.name, "emoji": emoji_for(p.slug), "photo": photo_url(p.slug), "ref": [p.ref_min, p.ref_max]} for p in produce],
+        "produce": [{"id": p.slug, "name": p.name, "emoji": emoji_for(p.slug), "photo": photo_url(p.slug), "ref": p.ref,
+                     "art": p.slug in KNOWN_ART} for p in produce],
         "config": {"feePercent": settings.SOKO_FEE_PERCENT, "deliveryPerKg": settings.SOKO_DELIVERY_PER_KG,
                    "demoMode": settings.DEMO_MODE},
         "user": {"name": request.user.get_full_name() or request.user.get_username(), "role": role}
         if request.user.is_authenticated else None,
         "loginUrl": reverse("login"),
-        "urls": {"market": reverse("market"), "sell": reverse("sell"), "dashboard": reverse("dashboard")},
+        "urls": {"market": reverse("market"), "sell": reverse("sell"), "dashboard": reverse("dashboard"),
+                 "myListings": reverse("farmer_dashboard") + "#listings"},
     }
 
 
+def _starter_produce():
+    """The built-in list (what farmers pick from, and the tiles on the home page)."""
+    return list(Produce.objects.filter(is_custom=False))
+
+
+def _on_sale_produce():
+    """Built-in produce plus any farmer-added produce that has a live listing, so every listing can be drawn and
+    filtered. A farmer-added product with nothing for sale is hidden."""
+    return list(Produce.objects.filter(Q(is_custom=False) | Q(listings__is_active=True)).distinct())
+
+
 def home(request):
-    produce = list(Produce.objects.all())
-    return render(request, "market/home.html", {"produce": produce, "boot": _boot(request, produce)})
+    return render(request, "market/home.html", {"produce": _starter_produce(), "boot": _boot(request, _on_sale_produce())})
 
 
 def market(request):
     """All listings, with the produce filter."""
-    produce = list(Produce.objects.all())
+    produce = _on_sale_produce()
     return render(request, "pages/market.html", {"produce": produce, "boot": _boot(request, produce)})
 
 
 def sell(request):
     """The farmer's page: how selling works, and the listing form for logged-in farmers."""
-    produce = list(Produce.objects.all())
+    produce = _starter_produce()
     profile = getattr(request.user, "profile", None) if request.user.is_authenticated else None
     return render(request, "pages/sell.html", {
         "produce": produce, "boot": _boot(request, produce), "role": role_of(request.user),
@@ -58,7 +72,7 @@ def how_it_works(request):
 
 
 def about(request):
-    return render(request, "pages/about.html", {"produce": Produce.objects.all()})
+    return render(request, "pages/about.html", {"produce": _starter_produce()})
 
 
 def faq(request):
@@ -118,7 +132,7 @@ def checkout(request):
 @login_required
 def checkout_done(request, pk):
     checkout = get_object_or_404(Checkout, pk=pk, buyer=request.user)
-    orders = checkout.orders.select_related("listing__produce", "listing__farmer")
+    orders = checkout.orders.select_related("listing__produce", "listing__farmer").prefetch_related("listing__photos")
     phone = "0" + checkout.phone[3:] if checkout.phone.startswith("254") else checkout.phone
     review = checkout.payments.filter(status=Payment.Status.NEEDS_REVIEW).exists()
     expired = not checkout.is_paid and not review and not checkout.orders.filter(status="AWAITING_PAYMENT").exists()

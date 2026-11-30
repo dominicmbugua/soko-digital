@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 
 
 class Profile(models.Model):
@@ -24,8 +26,11 @@ class Produce(models.Model):
 
     slug = models.SlugField(unique=True)
     name = models.CharField(max_length=60)
-    ref_min = models.PositiveIntegerField(help_text="Usual lowest price, KES per kg")
-    ref_max = models.PositiveIntegerField(help_text="Usual highest price, KES per kg")
+    ref_min = models.PositiveIntegerField(null=True, blank=True, help_text="Usual lowest price, KES per kg (leave blank if unknown)")
+    ref_max = models.PositiveIntegerField(null=True, blank=True, help_text="Usual highest price, KES per kg (leave blank if unknown)")
+    is_custom = models.BooleanField(default=False, help_text="Added by a farmer, not part of the starting list")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="custom_produce")
 
     class Meta:
         ordering = ["id"]
@@ -33,6 +38,11 @@ class Produce(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def ref(self):
+        """[min, max] if we know the usual range, else None (farmer-added produce has none until ops sets it)."""
+        return [self.ref_min, self.ref_max] if self.ref_min is not None and self.ref_max is not None else None
 
 
 class Listing(models.Model):
@@ -56,6 +66,39 @@ class Listing(models.Model):
     @property
     def farmer_name(self):
         return self.farmer.get_full_name() or self.farmer.get_username()
+
+    @property
+    def cover(self):
+        """The first photo (lowest position), or None. Uses the prefetch cache when the caller loaded it."""
+        photos = list(self.photos.all())
+        return photos[0] if photos else None
+
+
+MAX_PHOTOS_PER_LISTING = 5
+
+
+class ListingPhoto(models.Model):
+    """A photo of the actual batch a farmer is selling. Photo 0 (lowest position) is the cover shown on the card."""
+
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name="photos")
+    image = models.ImageField(upload_to="listings/%Y/%m/", help_text="Full size, max 1600px")
+    thumb = models.ImageField(upload_to="listings/%Y/%m/", help_text="Small version for cards, max 640px")
+    position = models.PositiveSmallIntegerField(default=0)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return f"Photo {self.pk} of listing {self.listing_id}"
+
+
+@receiver(post_delete, sender=ListingPhoto)
+def _delete_photo_files(sender, instance, **kwargs):
+    """Remove the files from disk when a photo row goes (also fires when its listing is deleted)."""
+    for f in (instance.image, instance.thumb):
+        if f:
+            f.delete(save=False)
 
 
 class Checkout(models.Model):

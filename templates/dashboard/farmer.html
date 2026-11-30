@@ -32,7 +32,7 @@
     <tbody>
     {% for l in listings %}
       <tr>
-        <td><div class="cell-art" data-p="{{ l.produce.slug }}">{% produce_art l.produce.slug "sm" %}<div><strong>{{ l.produce.name }}</strong><br><small class="text-muted">{{ l.location }}</small></div></div></td>
+        <td><div class="cell-art" data-p="{{ l.produce.slug }}">{% listing_art l "sm" %}<div><strong>{{ l.produce.name }}</strong><br><small class="text-muted">{{ l.location }}</small></div></div></td>
         <td>{{ l.grade }}</td><td class="text-end">{{ l.price_per_kg }}</td><td class="text-end">{{ l.qty_kg|intcomma }}</td>
         <td>{% if not l.is_active %}<span class="st st-PAUSED">Paused</span>{% elif l.qty_kg == 0 %}<span class="st st-DISPUTED">Sold out</span>{% else %}<span class="st st-SETTLED">Live</span>{% endif %}</td>
         <td class="text-end text-nowrap">
@@ -53,7 +53,7 @@
     <tbody>
     {% for o in orders %}
       <tr><td><strong>{{ o.ref }}</strong><br><small class="text-muted">{{ o.created|naturaltime }}</small></td>
-        <td><div class="cell-art" data-p="{{ o.listing.produce.slug }}">{% produce_art o.listing.produce.slug "sm" %}{{ o.listing.produce.name }}</div></td>
+        <td><div class="cell-art" data-p="{{ o.listing.produce.slug }}">{% listing_art o.listing "sm" %}{{ o.listing.produce.name }}</div></td>
         <td>{{ o.buyer.get_full_name|default:o.buyer.username }}</td><td class="text-end">{{ o.qty_kg }}</td>
         <td><span class="st st-{{ o.status }}">{{ o.get_status_display }}</span></td>
         <td class="text-end">{% if o.status == "SETTLED" %}KES {{ o.farmer_payout|intcomma }}<br><small class="text-muted">{% if o.paid_out_at %}Sent · {{ o.payout_ref }}{% else %}Transfer on its way{% endif %}</small>{% else %}–{% endif %}</td></tr>

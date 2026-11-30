@@ -34,7 +34,12 @@
               <label for="s-produce" class="form-label">Produce</label>
               <select id="s-produce" class="form-select">
                 {% for p in produce %}<option value="{{ p.slug }}">{{ p.name }}</option>{% endfor %}
+                <option value="__other__">Other (not in this list)…</option>
               </select>
+            </div>
+            <div class="col-md-6" id="s-custom-wrap" hidden>
+              <label for="s-custom" class="form-label">Name of your produce</label>
+              <input id="s-custom" class="form-control" maxlength="60" placeholder="e.g. Carrots" autocomplete="off">
             </div>
             <div class="col-md-6">
               <label for="s-grade" class="form-label">Your grade estimate</label>
@@ -52,8 +57,31 @@
             </div>
             <div class="col-12"><div id="price-hint" class="form-text" aria-live="polite"></div></div>
             <div class="col-12">
-              <button class="btn btn-primary btn-lg" type="submit">Post listing</button>
-              <span id="sell-msg" class="ms-3 fw-semibold" role="status"></span>
+              <span class="form-label d-block">Photos <span class="text-muted fw-normal">(optional, up to 5)</span></span>
+              <input id="s-photos" type="file" class="visually-hidden" accept="image/jpeg,image/png,image/webp" multiple>
+              <label for="s-photos" class="btn btn-outline-dark" id="s-photo-btn">{% icon "plus" %}Add photos</label>
+              <div class="form-text">Show buyers the actual produce. The first photo is the cover. Listings with photos are easier to trust.</div>
+              <ul id="s-previews" class="pm-grid sm" aria-label="Chosen photos"></ul>
+            </div>
+            <div class="col-12" id="dup-box" hidden role="alert">
+              <div class="dup-card">
+                <p id="dup-text" class="mb-2"></p>
+                <div class="d-flex flex-wrap gap-2">
+                  <a id="dup-edit" class="btn" href="#">Edit that listing</a>
+                  <button id="dup-post" type="button" class="btn">Post as a separate listing</button>
+                </div>
+              </div>
+            </div>
+            <div class="col-12">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="s-another">
+                <label class="form-check-label" for="s-another">I have more to list. Keep me on this page after posting.</label>
+              </div>
+              <div class="form-text">Leave this unticked and we'll take you to your listings once it is posted.</div>
+            </div>
+            <div class="col-12">
+              <button id="sell-btn" class="btn btn-primary btn-lg" type="submit"><span class="btn-spin" aria-hidden="true"></span><span class="btn-label">Post listing</span></button>
+              <span id="sell-msg" class="ms-3 fw-semibold" role="status" aria-live="polite"></span>
             </div>
           </form>
           {% elif user.is_authenticated %}

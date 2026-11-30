@@ -24,7 +24,7 @@
   {% for o in orders %}
   <article class="order-card wow fadeInUp">
     <header>
-      <div class="oi"><span class="ci-art" data-p="{{ o.listing.produce.slug }}">{% produce_art o.listing.produce.slug "md" %}</span><div><strong>{{ o.listing.produce.name }}</strong><br><small class="text-muted">{{ o.qty_kg }} kg from {{ o.listing.farmer_name }}, {{ o.listing.location }}</small></div></div>
+      <div class="oi"><span class="ci-art" data-p="{{ o.listing.produce.slug }}">{% listing_art o.listing "md" %}</span><div><strong>{{ o.listing.produce.name }}</strong><br><small class="text-muted">{{ o.qty_kg }} kg from {{ o.listing.farmer_name }}, {{ o.listing.location }}</small></div></div>
       <span class="st st-{{ o.status }}">{{ o.get_status_display }}</span>
     </header>
     {% if o.step >= 0 %}

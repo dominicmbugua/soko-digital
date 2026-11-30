@@ -4,9 +4,9 @@
   const kes = (n) => "KES " + Math.round(n).toLocaleString("en-KE");
   const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const csrf = () => document.querySelector('meta[name="csrf-token"]').content;
-  const art = (slug, cls = "", photo = "") => photo
+  const art = (slug, cls = "", photo = "", known = true) => photo
     ? `<img class="pa photo ${cls}" src="${esc(photo)}" alt="">`
-    : `<svg class="pa ${cls}" aria-hidden="true" focusable="false"><use href="#p-${esc(slug)}"/></svg>`;
+    : `<svg class="pa ${cls}" aria-hidden="true" focusable="false"><use href="#p-${known ? esc(slug) : "_default"}"/></svg>`;
   const ico = (name) => `<svg class="i" aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`;
 
   async function request(method, url, body) {
@@ -21,7 +21,7 @@
       let data = null;
       try { data = await r.json(); } catch (_) { /* not JSON */ }
       return r.ok ? { ok: true, status: r.status, data }
-                  : { ok: false, status: r.status, error: (data && data.error) || "Something went wrong. Please try again." };
+                  : { ok: false, status: r.status, data, error: (data && data.error) || "Something went wrong. Please try again." };
     } catch (_) {
       return { ok: false, status: 0, error: "Could not reach the server. Check your connection." };
     }
@@ -66,7 +66,7 @@
     }
     list.innerHTML = c.items.map(i => `
       <li class="ci" data-id="${i.id}" data-max="${i.max}" data-qty="${i.qty}">
-        <span class="ci-art" data-p="${esc(i.produce)}">${art(i.produce, "md", i.photo)}</span>
+        <span class="ci-art" data-p="${esc(i.produce)}">${art(i.produce, "md", i.photo, i.art !== false)}</span>
         <div class="ci-main">
           <strong>${esc(i.name)}</strong>
           <small>${esc(i.farmer)}, ${esc(i.location)} · Grade ${esc(i.grade)}</small>

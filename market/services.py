@@ -5,10 +5,13 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.utils import timezone
 
-from .models import Listing, Order, Payment
+from django.db import IntegrityError
+from django.utils.text import slugify
+
+from .models import MAX_PHOTOS_PER_LISTING, Listing, ListingPhoto, Order, Payment, Produce
 from .utils import fee_for
 
 
@@ -100,3 +103,124 @@ def mark_payout(farmer_id, order_ids, amount, reference):
             o.save()
     return orders
 
+
+
+# ---------- Farmer-added produce ----------
+MAX_CUSTOM_PER_FARMER = 10
+_NAME_OK = re.compile(r"^[A-Za-z][A-Za-z0-9 '&().,/-]{1,59}$")
+
+
+def match_custom_produce(raw_name):
+    """Check a typed-in product name and look for an existing match (any capitals, spacing or a simple
+    singular/plural, e.g. "carrot" vs "Carrots"). Returns (clean_name, slug, existing_produce_or_None).
+    Raises ServiceError with a message the farmer can read. Saves nothing."""
+    name = re.sub(r"\s+", " ", raw_name or "").strip()
+    if not _NAME_OK.match(name):
+        raise ServiceError("Enter the produce name using letters (2 to 60 characters), e.g. Carrots.")
+    name = name[0].upper() + name[1:]
+    slug = slugify(name)[:50]
+    if not slug:
+        raise ServiceError("Enter the produce name using letters, e.g. Carrots.")
+
+    variants = {slug, slug + "s", slug + "es"}
+    if slug.endswith("es"):
+        variants |= {slug[:-2], slug[:-1]}
+    elif slug.endswith("s"):
+        variants.add(slug[:-1])
+    existing = Produce.objects.filter(slug__in=variants).first() or Produce.objects.filter(name__iexact=name).first()
+    return name, slug, existing
+
+
+def find_or_create_produce(farmer, raw_name):
+    """The produce a farmer typed in because it is not in the dropdown.
+    Returns (produce, created). An existing match is reused so the marketplace never fills up with duplicates."""
+    name, slug, existing = match_custom_produce(raw_name)
+    if existing:
+        return existing, False
+    if Produce.objects.filter(created_by=farmer).count() >= MAX_CUSTOM_PER_FARMER:
+        raise ServiceError(f"You have already added {MAX_CUSTOM_PER_FARMER} new products. Please choose one from the list "
+                           "or contact us to add more.")
+    try:
+        with transaction.atomic():
+            return Produce.objects.create(slug=slug, name=name, is_custom=True, created_by=farmer), True
+    except IntegrityError:                      # someone added the same product a moment ago
+        return Produce.objects.get(slug=slug), False
+
+
+# ---------- Duplicate listings ----------
+def find_duplicate_listing(farmer, produce, grade, location):
+    """A live listing of the farmer's with the same produce, grade and place (case-insensitive), else None."""
+    return (Listing.objects.filter(farmer=farmer, produce=produce, grade=grade, location__iexact=location.strip(),
+                                   is_active=True).select_related("produce").order_by("-created").first())
+
+
+# ---------- Listing photos ----------
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
+MAX_PHOTO_PIXELS = 40_000_000
+FULL_SIZE, THUMB_SIZE = 1600, 640
+_ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
+
+
+def _jpeg(img, longest):
+    """A copy of img shrunk to `longest` pixels, as JPEG bytes. Saving afresh drops EXIF, so GPS data is not kept."""
+    from io import BytesIO
+    from PIL import Image
+    copy = img.copy()
+    copy.thumbnail((longest, longest), Image.LANCZOS)
+    out = BytesIO()
+    copy.save(out, "JPEG", quality=82, optimize=True, progressive=True)
+    return out.getvalue()
+
+
+def process_photo(upload):
+    """Validate an uploaded file and return (full_jpeg_bytes, thumb_jpeg_bytes).
+    Only real JPEG/PNG/WEBP images are accepted, whatever the file is called."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    if upload.size > MAX_PHOTO_BYTES:
+        raise ServiceError("That photo is bigger than 8 MB. Try a smaller one.")
+    try:
+        img = Image.open(upload)
+        if img.format not in _ALLOWED_FORMATS:
+            raise ServiceError("Please use a JPG, PNG or WEBP photo.")
+        if img.width * img.height > MAX_PHOTO_PIXELS:
+            raise ServiceError("That photo is too large. Try a smaller one.")
+        img.load()
+        img = ImageOps.exif_transpose(img)             # honour the phone's rotation before the EXIF is dropped
+        if img.mode in ("RGBA", "LA", "P"):            # flatten transparency onto white
+            img = img.convert("RGBA")
+            flat = Image.new("RGB", img.size, (255, 255, 255))
+            flat.paste(img, mask=img.getchannel("A"))
+            img = flat
+        elif img.mode != "RGB":
+            img = img.convert("RGB")
+    except ServiceError:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        raise ServiceError("We couldn't read that file as a photo. Please choose a JPG, PNG or WEBP image.")
+    return _jpeg(img, FULL_SIZE), _jpeg(img, THUMB_SIZE)
+
+
+def add_photo(listing, upload):
+    """Process and attach one photo to the listing (at the end). Raises ServiceError on any problem."""
+    from django.core.files.base import ContentFile
+    full, thumb = process_photo(upload)
+    with transaction.atomic():
+        locked = Listing.objects.select_for_update().get(pk=listing.pk)      # two uploads at once can't pass the limit
+        count = locked.photos.count()
+        if count >= MAX_PHOTOS_PER_LISTING:
+            raise ServiceError(f"A listing can have up to {MAX_PHOTOS_PER_LISTING} photos.")
+        last = locked.photos.aggregate(m=Max("position"))["m"]
+        photo = ListingPhoto(listing=locked, position=0 if last is None else last + 1)
+        photo.image.save("p.jpg", ContentFile(full), save=False)
+        photo.thumb.save("t.jpg", ContentFile(thumb), save=False)
+        photo.save()
+    return photo
+
+
+def make_cover(photo):
+    """Move a photo to the front; the others keep their order behind it."""
+    ordered = [photo] + [p for p in photo.listing.photos.all() if p.pk != photo.pk]
+    for i, p in enumerate(ordered):
+        if p.position != i:
+            ListingPhoto.objects.filter(pk=p.pk).update(position=i)

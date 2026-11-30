@@ -14,7 +14,8 @@ from django.views.decorators.http import require_POST
 
 from . import services
 from .forms import ListingEditForm
-from .models import Listing, Order, Payment, Profile
+from .models import MAX_PHOTOS_PER_LISTING, Listing, ListingPhoto, Order, Payment, Profile
+from .services import ServiceError, add_photo, make_cover
 from .utils import fee_for, role_of
 
 S = Order.Status
@@ -79,8 +80,8 @@ def dashboard(request):
 @role_required("farmer")
 def farmer_dashboard(request):
     user = request.user
-    listings = Listing.objects.filter(farmer=user).select_related("produce")
-    orders = Order.objects.filter(listing__farmer=user).select_related("listing__produce", "buyer")
+    listings = Listing.objects.filter(farmer=user).select_related("produce").prefetch_related("photos")
+    orders = Order.objects.filter(listing__farmer=user).select_related("listing__produce", "buyer").prefetch_related("listing__photos")
     settled = orders.filter(status=S.SETTLED)
     sent = settled.filter(paid_out_at__isnull=False)
     awaiting_payout = settled.filter(paid_out_at__isnull=True)
@@ -112,7 +113,58 @@ def listing_edit(request, pk):
         form.save()
         messages.success(request, "Listing updated.")
         return redirect("farmer_dashboard")
-    return render(request, "dashboard/listing_form.html", {"form": form, "listing": listing})
+    return render(request, "dashboard/listing_form.html", {
+        "form": form, "listing": listing, "photos": listing.photos.all(),
+        "photo_max": MAX_PHOTOS_PER_LISTING, "photo_room": max(0, MAX_PHOTOS_PER_LISTING - listing.photos.count()),
+    })
+
+
+@role_required("farmer")
+@require_POST
+def listing_photo_add(request, pk):
+    """Add one or more photos from the Edit page (plain form post, no JavaScript needed)."""
+    listing = _own_listing(request, pk)
+    files = request.FILES.getlist("photos")
+    if not files:
+        messages.warning(request, "Choose at least one photo.")
+        return redirect("listing_edit", pk=pk)
+    added, problems = 0, []
+    for f in files:
+        try:
+            add_photo(listing, f)
+            added += 1
+        except ServiceError as e:
+            problems.append(f"{f.name}: {e}")
+            if "up to" in str(e):          # listing is full, no point trying the rest
+                break
+    if added:
+        messages.success(request, f"{added} photo{'s' if added != 1 else ''} added.")
+    for p in problems[:3]:
+        messages.warning(request, p)
+    return redirect("listing_edit", pk=pk)
+
+
+def _own_photo(request, pk):
+    return get_object_or_404(ListingPhoto.objects.select_related("listing"), pk=pk, listing__farmer=request.user)
+
+
+@role_required("farmer")
+@require_POST
+def listing_photo_delete(request, pk):
+    photo = _own_photo(request, pk)
+    listing_id = photo.listing_id
+    photo.delete()
+    messages.success(request, "Photo removed.")
+    return redirect("listing_edit", pk=listing_id)
+
+
+@role_required("farmer")
+@require_POST
+def listing_photo_cover(request, pk):
+    photo = _own_photo(request, pk)
+    make_cover(photo)
+    messages.success(request, "Cover photo changed.")
+    return redirect("listing_edit", pk=photo.listing_id)
 
 
 @role_required("farmer")
@@ -142,7 +194,7 @@ def listing_delete(request, pk):
 # ---------------- Buyer ----------------
 @role_required("buyer")
 def buyer_dashboard(request):
-    orders = Order.objects.filter(buyer=request.user).select_related("listing__produce", "listing__farmer")
+    orders = Order.objects.filter(buyer=request.user).select_related("listing__produce", "listing__farmer").prefetch_related("listing__photos")
     active = (S.AWAITING_PAYMENT, S.PAYMENT_HELD, S.DELIVERED)
     return render(request, "dashboard/buyer.html", {
         "orders": orders,
@@ -181,7 +233,7 @@ def _owed_to_farmers():
 @staff_required
 def ops_dashboard(request):
     services.expire_unpaid_soon()
-    orders = Order.objects.select_related("listing__produce", "listing__farmer", "buyer", "checkout")
+    orders = Order.objects.select_related("listing__produce", "listing__farmer", "buyer", "checkout").prefetch_related("listing__photos")
     since = timezone.now() - timedelta(days=14)
     recent = orders.filter(created__gte=since)
     paid = orders.filter(status__in=PAID)
