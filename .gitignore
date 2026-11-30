@@ -10,3 +10,4 @@ media/*
 *.zip
 db.sqlite3
 mpesa-keys.ps1
+*mpesa-keys*.ps1
