@@ -189,3 +189,11 @@ MPESA_SIMULATE = os.environ.get("MPESA_SIMULATE", "") in ("1", "true", "True") o
 MPESA_PROMPT_TIMEOUT = 120    # seconds to wait for the buyer to enter the PIN before we give up
 
 
+# --- Production (PythonAnywhere) ---
+if os.environ.get("SOKO_PRODUCTION") == "1":
+    DEBUG = False
+    SECRET_KEY = os.environ["SOKO_SECRET_KEY"]
+    ALLOWED_HOSTS = ["mbugua.pythonanywhere.com"]
+    CSRF_TRUSTED_ORIGINS = ["https://mbugua.pythonanywhere.com"]
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
