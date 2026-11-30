@@ -103,7 +103,7 @@ def not_found(request, exception):
 
 def register(request):
     if request.user.is_authenticated:
-        return redirect("home")
+        return redirect("dashboard")
     form = RegisterForm(request.POST or None)
     nxt = request.POST.get("next") or request.GET.get("next") or ""
     if not url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}):
@@ -112,7 +112,7 @@ def register(request):
         user = form.save()
         login(request, user)          # the cart lives in the session and survives this
         messages.success(request, f"Welcome, {user.first_name}! Your {form.cleaned_data['role']} account is ready.")
-        return redirect(nxt or "home")
+        return redirect(nxt or "dashboard")
     return render(request, "registration/register.html", {"form": form, "next": nxt})
 
 

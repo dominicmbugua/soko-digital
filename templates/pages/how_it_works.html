@@ -24,7 +24,7 @@
             <li><span class="g-ico">{% icon "truck" %}</span><div><h3>We collect, grade and deliver</h3><p>Each farmer's produce is weighed and graded at the collection point, then delivered to you in Nairobi.</p></div></li>
             <li><span class="g-ico">{% icon "circle-check" %}</span><div><h3>Confirm delivery, or report a problem</h3><p>Check your order, then confirm it from your dashboard. Only then is the farmer paid. If something is wrong, report it instead.</p></div></li>
           </ol>
-              <div class="guide-cta"><a class="btn btn-primary" href="{% url 'market' %}">Browse produce {% icon "arrow-right" %}</a><a class="btn btn-outline-dark" href="{% url 'register' %}">Create a buyer account</a></div>
+              <div class="guide-cta"><a class="btn btn-primary" href="{% url 'market' %}">Browse produce {% icon "arrow-right" %}</a>{% if not user.is_authenticated %}<a class="btn btn-outline-dark" href="{% url 'register' %}">Create a buyer account</a>{% endif %}</div>
             </div>
             <div class="col-lg-5 d-none d-lg-block">
             <div class="photo-stack">
@@ -50,7 +50,7 @@
             <li><span class="g-ico">{% icon "truck" %}</span><div><h3>We deliver it</h3><p>When a buyer orders, we deliver your produce to them in Nairobi. You do not have to arrange transport.</p></div></li>
             <li><span class="g-ico">{% icon "hand-coins" %}</span><div><h3>Get paid</h3><p>Once the buyer confirms delivery, you receive your price minus our {{ site.fee }}% fee. Your dashboard shows what is paid and what is still on its way.</p></div></li>
           </ol>
-              <div class="guide-cta"><a class="btn btn-primary" href="{% url 'sell' %}">Start selling {% icon "arrow-right" %}</a><a class="btn btn-outline-dark" href="{% url 'register' %}">Create a farmer account</a></div>
+              <div class="guide-cta"><a class="btn btn-primary" href="{% url 'sell' %}">Start selling {% icon "arrow-right" %}</a>{% if not user.is_authenticated %}<a class="btn btn-outline-dark" href="{% url 'register' %}">Create a farmer account</a>{% endif %}</div>
             </div>
             <div class="col-lg-5 d-none d-lg-block">
             <div class="photo-stack">

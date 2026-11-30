@@ -17,7 +17,7 @@
         <h2 class="foot-h">Marketplace</h2>
         <ul class="foot-list">
           <li><a href="{% url 'market' %}">Browse produce</a></li>
-          <li><a href="{% url 'sell' %}">Sell produce</a></li>
+          {% if not user.is_authenticated or is_farmer %}<li><a href="{% url 'sell' %}">Sell produce</a></li>{% endif %}
           <li><a href="{% url 'how_it_works' %}">How it works</a></li>
           <li><a href="{% url 'faq' %}">FAQ</a></li>
         </ul>

@@ -8,6 +8,15 @@
   {% include "partials/page_header.html" with title="Marketplace" intro="Fresh produce listed directly by farmers. Prices are set by the farmer, with the usual range shown beside them." %}
   <section class="section pt-4">
     <div class="container">
+      {% if is_farmer %}
+      <aside class="note-strip mb-4">
+        <span class="ns-ico">{% icon "store" %}</span>
+        <div>
+          <b>You are viewing the marketplace as a farmer</b>
+          <p>This is what buyers see. Ordering is for buyer accounts. Manage your own produce from <a href="{% url 'farmer_dashboard' %}#listings">your dashboard</a>.</p>
+        </div>
+      </aside>
+      {% endif %}
       <p class="count-line" id="count" aria-live="polite">Loading listings…</p>
       <div class="chips wow fadeInUp" id="chips" role="group" aria-label="Filter by produce">
         <button type="button" class="chip-btn on" data-filter="all" aria-pressed="true">All produce</button>
@@ -16,6 +25,7 @@
       <div id="buy-msg" class="alert d-none" role="status"></div>
       <div class="row g-4" id="listings" aria-live="polite"></div>
 
+      {% if can_buy %}
       <aside class="note-strip wow fadeInUp">
         <span class="ns-ico">{% icon "shield-check" %}</span>
         <div>
@@ -23,6 +33,7 @@
           <p>When you order, your money is held. It is only released to the farmer after you confirm the delivery. <a href="{% url 'how_it_works' %}">See how it works</a>.</p>
         </div>
       </aside>
+      {% endif %}
     </div>
   </section>
 </main>

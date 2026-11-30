@@ -7,10 +7,12 @@
       <ul class="navbar-nav ms-auto align-items-lg-center">
         <li class="nav-item"><a class="nav-link{% if page == 'market' %} active{% endif %}" href="{% url 'market' %}">Marketplace</a></li>
         <li class="nav-item"><a class="nav-link{% if page == 'how_it_works' %} active{% endif %}" href="{% url 'how_it_works' %}">How it works</a></li>
+        {% if not user.is_authenticated or is_farmer %}
         <li class="nav-item"><a class="nav-link{% if page == 'sell' %} active{% endif %}" href="{% url 'sell' %}">Sell produce</a></li>
+        {% endif %}
         <li class="nav-item"><a class="nav-link{% if page == 'about' %} active{% endif %}" href="{% url 'about' %}">About</a></li>
         <li class="nav-item"><a class="nav-link{% if page == 'contact' %} active{% endif %}" href="{% url 'contact' %}">Contact</a></li>
-        {% if not user.is_authenticated or user.profile.role == "buyer" %}
+        {% if can_buy %}
           <li class="nav-item"><button type="button" class="cart-btn" id="cart-btn" data-bs-toggle="offcanvas" data-bs-target="#cart-drawer" aria-label="Open cart">{% icon "shopping-basket" %}<span class="cart-badge" id="cart-badge" {% if not cart_count %}hidden{% endif %}>{{ cart_count }}</span></button></li>
         {% endif %}
         {% if user.is_authenticated %}

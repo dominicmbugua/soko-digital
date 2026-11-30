@@ -37,6 +37,7 @@ function setFilter(slug) {
 async function renderListings(newId) {
   const grid = $("listings");
   if (!grid) return;
+  const canBuy = !boot.user || boot.user.role === "buyer";            // farmers and staff only look
   const limit = Number(grid.dataset.limit) || 0;                       // home page shows just a few
   const colClass = grid.dataset.cols || "col-md-6 col-lg-4 col-xxl-3";
   const res = await Soko.request("GET", "/api/listings/");
@@ -67,7 +68,7 @@ async function renderListings(newId) {
             <span class="av" aria-hidden="true">${esc(initials(l.farmer))}</span>
             <div><b>${esc(l.farmer)}</b><span>${icon("map-pin")}${esc(l.location)} · ${l.qty.toLocaleString("en-KE")} kg available</span></div>
           </div>
-          ${soldOut ? `<button class="btn btn-primary w-100 mt-auto" disabled>Sold out</button>` : `
+          ${soldOut ? `<button class="btn btn-primary w-100 mt-auto" disabled>Sold out</button>` : !canBuy ? "" : `
           <div class="buy-row">
             <div class="qty-pick">
               <button type="button" class="qbtn" data-d="-5" aria-label="Less">${icon("minus")}</button>
@@ -78,7 +79,7 @@ async function renderListings(newId) {
           </div>`}
         </div>
       </article></div>`;
-  }).join("") : `<p class="empty-note">No listings for this produce yet. Farmers can add one from the <a href="${esc((boot.urls || {}).sell || "/sell/")}">Sell produce</a> page.</p>`;
+  }).join("") : `<p class="empty-note">No listings for this produce yet.${!boot.user || boot.user.role === "farmer" ? ` Farmers can add one from the <a href="${esc((boot.urls || {}).sell || "/sell/")}">Sell produce</a> page.` : " Check back soon."}</p>`;
   if (window.Wow) Wow.refresh();
 }
 

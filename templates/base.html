@@ -34,7 +34,7 @@
 
 {% block modals %}{% endblock %}
 
-{% if not user.is_authenticated or user.profile.role == "buyer" %}{% include "partials/cart_drawer.html" %}{% endif %}
+{% if can_buy %}{% include "partials/cart_drawer.html" %}{% endif %}
 <div id="toast" role="alert"></div>
 <a href="#" id="back-to-top" class="back-to-top" aria-label="Back to top">{% icon "arrow-up" %}</a>
 

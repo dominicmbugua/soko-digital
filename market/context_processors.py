@@ -3,6 +3,19 @@ def cart(request):
     return {"cart_count": len(request.session.get("cart", {}))}
 
 
+def role(request):
+    """Who is looking at the page, so templates can show each person only what is for them.
+
+    user_role: 'farmer', 'buyer' or None.   is_farmer / is_buyer: shortcuts.
+    can_buy: anonymous visitors and buyers get the cart; farmers and staff do not.
+    """
+    from .utils import role_of
+
+    user_role = role_of(request.user)
+    return {"user_role": user_role, "is_farmer": user_role == "farmer", "is_buyer": user_role == "buyer",
+            "can_buy": not request.user.is_authenticated or user_role == "buyer"}
+
+
 def site(request):
     """Fee, delivery rate and contact details for every template as {{ site.* }}."""
     from django.conf import settings

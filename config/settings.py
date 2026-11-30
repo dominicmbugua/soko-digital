@@ -68,6 +68,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'market.context_processors.cart',
+                'market.context_processors.role',
                 'market.context_processors.site',
             ],
         },
@@ -137,7 +138,7 @@ MEDIA_ROOT = BASE_DIR / 'media'
 # Soko Digital settings
 # ---------------------------------------------------------------
 LOGIN_URL = 'login'
-LOGIN_REDIRECT_URL = 'home'
+LOGIN_REDIRECT_URL = 'dashboard'
 LOGOUT_REDIRECT_URL = 'home'
 
 SOKO_FEE_PERCENT = 8          # platform fee taken from the farmer's payout

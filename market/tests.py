@@ -46,7 +46,7 @@ class AuthTests(Base):
             "role": "farmer", "first_name": "Amina", "last_name": "Otieno", "username": "amina",
             "email": "", "phone": "0712 345 678", "location": "Nakuru",
             "password1": "a-Strong-pass-77", "password2": "a-Strong-pass-77"})
-        self.assertRedirects(r, reverse("home"))
+        self.assertRedirects(r, reverse("dashboard"), fetch_redirect_response=False)
         p = Profile.objects.get(user__username="amina")
         self.assertEqual((p.role, p.phone), ("farmer", "254712345678"))
 
@@ -1103,3 +1103,70 @@ class ExpiryTests(Base):
         out = StringIO(); call_command("expire_unpaid", stdout=out)
         self.assertIn("Cancelled 1 unpaid order", out.getvalue())
 
+
+
+class RoleBasedViewTests(Base):
+    """Each kind of account sees only what is for them."""
+
+    SELL_LINK = 'href="/sell/"'
+    CART = 'id="cart-btn"'
+
+    def staff(self):
+        return User.objects.create_user("ops1", password="pass12345", is_staff=True)
+
+    def test_visitor_sees_everything(self):
+        r = self.client.get(reverse("home"))
+        self.assertContains(r, self.SELL_LINK)
+        self.assertContains(r, self.CART)
+        self.assertContains(r, "Built for both sides of the deal")
+        self.assertContains(r, "Create an account")
+
+    def test_farmer_gets_no_cart_and_no_signup_prompts(self):
+        self.client.force_login(self.farmer)
+        for name in ("home", "market", "sell", "how_it_works"):
+            r = self.client.get(reverse(name))
+            self.assertNotContains(r, self.CART, msg_prefix=name)
+            self.assertNotContains(r, 'id="cart-drawer"', msg_prefix=name)
+            self.assertNotContains(r, "Create an account", msg_prefix=name)
+        home = self.client.get(reverse("home"))
+        self.assertContains(home, self.SELL_LINK)                     # selling is theirs
+        self.assertContains(home, "Post a listing")
+        self.assertNotContains(home, "Built for both sides of the deal")
+        self.assertNotContains(home, "Ready to trade fresh?")
+
+    def test_farmer_sees_the_market_but_not_the_buyer_reassurance(self):
+        self.client.force_login(self.farmer)
+        r = self.client.get(reverse("market"))
+        self.assertContains(r, "viewing the marketplace as a farmer")
+        self.assertNotContains(r, "Your payment is protected")
+
+    def test_buyer_gets_cart_but_no_sell_links(self):
+        self.client.force_login(self.buyer)
+        for name in ("home", "market", "about", "faq"):
+            r = self.client.get(reverse(name))
+            self.assertContains(r, self.CART, msg_prefix=name)
+            self.assertNotContains(r, self.SELL_LINK, msg_prefix=name)    # nav and footer
+        home = self.client.get(reverse("home"))
+        self.assertContains(home, "My orders")
+        self.assertNotContains(home, "List your produce")
+        self.assertNotContains(home, "Create an account")
+        self.assertContains(self.client.get(reverse("market")), "Your payment is protected")
+        self.assertNotContains(self.client.get(reverse("market")), "viewing the marketplace as a farmer")
+
+    def test_staff_gets_neither_cart_nor_sell_link(self):
+        self.client.force_login(self.staff())
+        r = self.client.get(reverse("home"))
+        self.assertNotContains(r, self.CART)
+        self.assertNotContains(r, self.SELL_LINK)
+        self.assertContains(r, "Open dashboard")
+
+    def test_login_lands_on_the_right_dashboard(self):
+        for who, dest in ((self.farmer, "farmer_dashboard"), (self.buyer, "buyer_dashboard")):
+            self.client.logout()
+            r = self.client.post(reverse("login"), {"username": who.username, "password": "pass12345"})
+            self.assertRedirects(r, reverse("dashboard"), fetch_redirect_response=False)
+            self.assertRedirects(self.client.get(reverse("dashboard")), reverse(dest), fetch_redirect_response=False)
+
+    def test_login_still_honours_next(self):
+        r = self.client.post(reverse("login") + "?next=/checkout/", {"username": "buyer1", "password": "pass12345"})
+        self.assertRedirects(r, "/checkout/", fetch_redirect_response=False)
